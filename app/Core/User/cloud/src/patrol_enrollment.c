@@ -5,6 +5,7 @@
 
 #include "abox_enrollment.h"
 #include "abox_enrollment_service.h"
+#include "abox_mqtt_public_ca.h"
 #ifdef ABOX_MCU_GD32F105
 #include "abox_target_identity.h"
 #else
@@ -20,6 +21,7 @@
 #include "mqtt_trial_manager.h"
 #include "ota_service.h"
 #include "patrol_config.h"
+#include "patrol_power_ledger.h"
 
 #define ENROLL_OWNER (ABOX_EC800_OWNER_PRODUCT_BASE + 2U)
 
@@ -27,6 +29,37 @@ static ABoxEnrollmentService g_service;
 static ABoxEnrollmentIdentityStorage g_identity_storage;
 static char g_request_id[48];
 static char g_poll_token[64];
+static const char g_enrollment_ca_file[] = "UFS:ota_ca.pem";
+static uint8_t g_mqtt_ca_preparing;
+static uint8_t g_mqtt_ca_ready;
+
+static void restore_enrollment_ca(void)
+{
+    g_service.http.ca_file = g_enrollment_ca_file;
+    g_service.http.ca_pem = NULL;
+    g_service.http.ca_length = 0U;
+    g_service.http.ca_verified = 0U;
+    g_mqtt_ca_preparing = 0U;
+}
+
+uint8_t PatrolEnrollment_PrepareMqttCa(void)
+{
+    if (g_mqtt_ca_ready) return 1U;
+    if (!g_service.initialized || g_mqtt_ca_preparing ||
+        PatrolPowerLedger_StorageBusy() || !ABoxEnrollmentEc800Http_Ready(&g_service.http))
+        return 0U;
+    /* Borrow the existing enrollment AT owner while HTTP is idle. The OTA CA
+     * stays on its own UFS path and remains owned by OTA provisioning. */
+    g_service.http.ca_file = ABOX_MQTT_PUBLIC_CA_FILE;
+    if (!ABoxEnrollmentEc800Http_SetCaPem(&g_service.http,
+            (const uint8_t *)abox_mqtt_public_ca_pem, sizeof(abox_mqtt_public_ca_pem) - 1U)) {
+        restore_enrollment_ca();
+        return 0U;
+    }
+    g_mqtt_ca_preparing = 1U;
+    ABoxEnrollmentEc800Http_PrepareCa(&g_service.http);
+    return 0U;
+}
 
 // 提供身份注册服务的单调毫秒时钟。user 为平台回调参数，本产品适配器不使用；返回 HAL tick。
 static uint32_t now_ms(void *user)
@@ -119,21 +152,31 @@ uint8_t PatrolEnrollment_Init(ABoxEc800At *at)
     buffers.response = g_cloud.tx_payload; buffers.response_size = 769U;
     buffers.request_id = g_request_id; buffers.request_id_size = sizeof(g_request_id);
     buffers.poll_token = g_poll_token; buffers.poll_token_size = sizeof(g_poll_token);
+    g_mqtt_ca_preparing = 0U;
+    g_mqtt_ca_ready = 0U;
     return (uint8_t)ABoxEnrollmentService_Init(&g_service, at, ENROLL_OWNER,
-        "UFS:ota_ca.pem", PatrolConfig_Get()->ota_origin, &buffers,
+        g_enrollment_ca_file, PatrolConfig_Get()->ota_origin, &buffers,
         PATROL_MQTT_TLS_PROFILE_DEFAULT, &port);
 }
 
 // 轮询当前身份注册状态机。由云任务统一调用，避免与其他 AT 使用者并行推进同一服务。
 void PatrolEnrollment_Task(void)
 {
+    if (g_mqtt_ca_preparing && !g_service.http.blocked) {
+        if (!g_service.http.ca_verified) {
+            ABoxEnrollmentEc800Http_PrepareCa(&g_service.http);
+            return;
+        }
+        restore_enrollment_ca();
+        g_mqtt_ca_ready = 1U;
+    }
     ABoxEnrollmentService_Poll(&g_service);
 }
 
 uint8_t PatrolEnrollment_TransportBusy(void)
 {
     return g_service.initialized &&
-        (g_service.http.blocked || g_service.http.state != ABOX_ENROLL_HTTP_IDLE ||
+        (g_mqtt_ca_preparing || g_service.http.blocked || g_service.http.state != ABOX_ENROLL_HTTP_IDLE ||
          ABoxEc800At_HasPending(g_service.http.at, ENROLL_OWNER));
 }
 
@@ -141,4 +184,6 @@ uint8_t PatrolEnrollment_TransportBusy(void)
 void PatrolEnrollment_AfterModemReset(void)
 {
     ABoxEnrollmentService_AfterModemReset(&g_service);
+    if (g_mqtt_ca_preparing) restore_enrollment_ca();
+    g_mqtt_ca_ready = 0U;
 }

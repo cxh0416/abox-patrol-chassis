@@ -27,6 +27,7 @@ class MqttRuntimeTests(unittest.TestCase):
             command = [shutil.which("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
                        "-I" + str(ROOT / "tests/mqtt_runtime_stubs"),
                        "-I" + str(ROOT / "app/Core/User/mqtt/include"),
+                       "-I" + str(ROOT / "app/Core/User/cloud/include"),
                        "-I" + str(ROOT / "platform/components/ec800/include"),
                        "-I" + str(ROOT / "platform/components/mqtt/include"),
                        *map(str, sources), "-o", str(exe)]

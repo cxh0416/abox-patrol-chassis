@@ -14,6 +14,7 @@ static char commands[32][160];
 static unsigned command_count;
 static int fail_tls_command;
 static uint8_t recovery_allowed = 1U;
+static uint8_t mqtt_ca_ready;
 uint8_t MqttTrialManager_RuntimeRecoveryAllowed(void) { return recovery_allowed; }
 static ABoxMqttRuntimeState observed[32];
 static unsigned observed_count;
@@ -32,6 +33,7 @@ void MqttTrialManager_OnRuntimeState(ABoxMqttRuntimeState state, uint32_t now)
 { (void)now; if (observed_count < 32U) observed[observed_count++] = state; }
 uint8_t OtaService_IsProvisioned(void) { return provisioned; }
 uint8_t OtaService_IsBusy(void) { return 0U; }
+uint8_t PatrolEnrollment_PrepareMqttCa(void) { return mqtt_ca_ready; }
 void RemoteService_RevokeForNetworkChange(void) { revoked++; }
 void CloudTx_NetworkChanged(void) { }
 void TimeBase_UpdateFromCCLK(const char *line)
@@ -86,6 +88,7 @@ static void reset_fakes(void)
     command_count = stops = 0U; fail_tls_command = 0; memset(&applied, 0, sizeof(applied));
     observed_count = 0U;
     recovery_allowed = 1U;
+    mqtt_ca_ready = 1U;
     memset(commands, 0, sizeof(commands));
 }
 static void init_at(ABoxEc800At *at)
@@ -103,7 +106,12 @@ int main(void)
     reset_fakes(); init_at(&at);
     assert(!MqttRuntime_Init(&at, &plain, now_ms));
     assert(command_count == 0U);
+    mqtt_ca_ready = 0U;
     assert(MqttRuntime_Init(&at, &tls, now_ms));
+    MqttRuntime_Task(now_ms);
+    ABoxEc800At_Task(&at);
+    assert(MqttRuntime_State() == MQTT_RUNTIME_WAIT_CA && command_count == 0U);
+    mqtt_ca_ready = 1U;
     service(&at);
     assert(MqttRuntime_IsReady() && MqttRuntime_ActiveTls());
     assert(!MqttRuntime_ApplyRamCandidate(&plain, now_ms));
@@ -122,7 +130,8 @@ int main(void)
     assert(stops > 0U && !has_command("QMTDISC") && !has_command("QMTCLOSE"));
     assert(has_command("QSSLCFG=\"seclevel\",2,1"));
     assert(has_command("QSSLCFG=\"ignorelocaltime\",2,0"));
-    assert(has_command("QSSLCFG=\"cacert\",2,\"UFS:ota_ca.pem\""));
+    assert(has_command("QSSLCFG=\"cacert\",2,\"UFS:broker_isrg_x1.pem\""));
+    assert(has_command("QSSLCFG=\"ciphersuite\",2,0xC02B"));
     assert(has_command("QMTCFG=\"SSL\",1,1,2"));
 
     /* A cancel/subscribe timeout can restore while the candidate is connected
