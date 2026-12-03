@@ -71,6 +71,10 @@ int MqttRuntime_Init(ABoxEc800At *at, const ABoxMqttConfig *c, uint32_t now) {
   o.query_clock_mode = 1U;
   o.ca_file = ABOX_MQTT_PUBLIC_CA_FILE;
   o.ca_ciphersuite = 0xC02BU;
+#ifdef ABOX_MQTT_DEVICE_CA_SUPPORTED
+  o.device_ca_enabled = 1U;
+  p.device_ca_ready = PatrolEnrollment_DeviceCaReady;
+#endif
   p.ca_ready = ca_ready;
   p.time_valid = time_valid;
   p.recovery_allowed = recovery_allowed;

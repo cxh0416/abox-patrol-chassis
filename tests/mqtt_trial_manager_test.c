@@ -219,6 +219,23 @@ int main(void)
     fail_save=1; MqttTrialManager_Poll(905);
     assert(MqttTrialManager_State()==ABOX_MQTT_TRIAL_RESTORING);
     assert(persisted_credentials.generation==1 && flash_credentials.generation==1);
+    /* Migrate an enrolled PSK device using the existing trial proof and account. */
+    const ABoxTlsCredentials ca = {.mode=ABOX_TLS_AUTH_CA};
+    const PatrolRemoteConfigV5_t previous = persisted;
+    candidate = persisted;
+    strcpy(candidate.mqtt_host, "mqtt-device.zxwl.ntiov.com");
+    candidate.mqtt_port = 19688;
+    MqttTrialManager_Init();
+    assert(MqttTrialManager_StagePersistentPsk(&candidate,&ca,42,1000));
+    to_verifying(1000);
+    assert(persisted_credentials.mode == ABOX_TLS_AUTH_PSK);
+    MqttTrialManager_OnHeartbeatProof(++pub_sequence,1004);
+    MqttTrialManager_Poll(1005);
+    assert(MqttTrialManager_State() == ABOX_MQTT_TRIAL_COMMITTED);
+    PatrolConfig_Load();
+    assert(!strcmp(persisted.mqtt_host,candidate.mqtt_host) && persisted.mqtt_port == 19688);
+    assert(!strcmp(persisted.vid,previous.vid) && !strcmp(persisted.mqtt_username,previous.mqtt_username));
+    assert(!strcmp(persisted.mqtt_password,previous.mqtt_password) && !memcmp(&persisted_credentials,&ca,sizeof(ca)));
     puts("MQTT trial manager: real phases, secret snapshot and failed-save recovery passed");
     return 0;
 }
