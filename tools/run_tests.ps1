@@ -8,7 +8,7 @@ $productIncludes = @('system', 'motion', 'cloud', 'mqtt', 'ota', 'board', 'commo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $gcc = (Get-Command gcc -ErrorAction Stop).Source
-$hostBuild = "$PSScriptRoot\..\platform\build\host"
+$hostBuild = "$PSScriptRoot\..\build\host"
 New-Item -ItemType Directory -Force -Path $hostBuild | Out-Null
 $targetTest = Join-Path $hostBuild 'patrol_ota_target_test.exe'
 & $gcc -std=c11 -Wall -Wextra -Werror "-I$PSScriptRoot\..\app\Core\User\ota\include" `

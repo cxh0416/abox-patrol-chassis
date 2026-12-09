@@ -164,7 +164,8 @@ static __attribute__((noinline)) void handle_config_request(const CloudProtocolR
     }
     else if (action == CLOUD_PROTOCOL_ACTION_SET_MQTT || action == CLOUD_PROTOCOL_ACTION_SET_MQTT_PSK)
     {
-        PatrolRemoteConfigV5_t candidate = *PatrolConfig_Get();
+        const PatrolRemoteConfigV5_t *saved = PatrolConfig_Get();
+        PatrolRemoteConfigV5_t candidate = *saved;
         ABoxMqttTrialState trial_state = MqttTrialManager_State();
         const ABoxTlsCredentials *credentials = PatrolConfig_MqttCredentials();
 #ifdef ABOX_MQTT_DEVICE_CA_SUPPORTED
@@ -192,11 +193,19 @@ static __attribute__((noinline)) void handle_config_request(const CloudProtocolR
                     binding.username = request->mqtt_username;
                     binding.password = request->mqtt_password;
                 }
-                if (!ABoxCloudInternalV2_BindDeviceCaIdentity(&binding, candidate.vid,
+                const ABoxMqttConfig *active = MqttRuntime_ActiveConfig();
+                const char *vid = saved->vid;
+                if (binding.vid && active && active->tls_enabled && active->tls_credentials.mode == ABOX_TLS_AUTH_CA &&
+                    candidate.mqtt_tls_enabled && credentials->mode == ABOX_TLS_AUTH_CA &&
+                    request->mqtt_port == candidate.mqtt_port && strcmp(request->mqtt_host, candidate.mqtt_host) == 0) {
+                    vid = binding.vid;
+                }
+                if (!ABoxCloudInternalV2_BindDeviceCaIdentity(&binding, vid,
                         candidate.mqtt_username, candidate.mqtt_password)) {
                     CloudMessages_ScheduleSimpleError(g_cloud.topic_config_resp, request_id, 409U, "MQTT_IDENTITY_MISMATCH");
                     return;
                 }
+                strcpy(candidate.vid, binding.vid);
                 credentials = &device_credentials;
             } else
 #endif
